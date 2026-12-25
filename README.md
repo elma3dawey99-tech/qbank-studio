@@ -44,5 +44,5 @@ Digital course files: https://ecc-qbank.pages.dev/course-files/ â€” two terms â†
 - Items, slots and sections: `course-files/items.js` (must match `ITEMS` in `course-files/backend/Code.gs`); courses: `assets/js/catalog.js` (must match `CATALOG`).
 - Backend: separate Apps Script project "ECC Course Files" (`backend/Code.gs` + `appsscript.json`), web app (execute as owner, access: anyone); its exec URL is `API_URL` in `course-files/config.js`.
 - Files: the owner's Google Drive folder "Course Files - ECC". Private Drive tags (appProperties) on each file are the only index.
-- Access: a staff code (everything except opening the control-office items) and an admin code, both chosen by the owner through the one-time link that `setup()` prints. Forgotten codes: run `resetCodes()` in the editor.
+- Access: open link, no accounts or codes (the owner's decision, Dec 2026), control-office items included.
 - PDF merging happens in the browser (`export.js`, pdf-lib in `vendor/`).

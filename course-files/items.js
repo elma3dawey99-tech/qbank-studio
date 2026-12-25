@@ -1,6 +1,6 @@
 // The course file's items, in the department template's order (its item 17, "Evidence of Implementing
 // Improvement Actions from the Previous Semester", was dropped, so Final Result moved from 18 to 17).
-// Keys, slots and `control` must match ITEMS in backend/Code.gs.
+// Keys and slots must match ITEMS in backend/Code.gs.
 export const SECTIONS = {
   edu: { ar: 'العملية التعليمية', en: 'Teaching' },
   quality: { ar: 'الجودة', en: 'Quality' },

@@ -33,8 +33,7 @@ const msgOf = e => (e && e.error && e.message) || 'حصل خطأ غير متوق
 const nextYear = y => { const n = Number(y.slice(0, 4)) + 1; return n + '-' + (n + 1); };
 
 /* ---------------- state ---------------- */
-let me = null;                    // {token, role, name}
-let over = null;                  // {years, terms, na, counts, root}
+let over = null;                  // {years, terms, na, counts}
 let overErr = '';
 let view = { page: 'home' };
 let q = '', homeYear = '';
@@ -42,11 +41,6 @@ const files = {};                 // 'CODE|year' -> [file]
 const loadErr = {};
 let jobs = [], working = 0;       // upload queue
 const fresh = new Map(), gone = new Map();   // changes Drive search may not show yet
-
-try { me = JSON.parse(localStorage.getItem('ecc-course-files') || 'null'); } catch (e) {}
-const keepMe = v => { me = v; try { v ? localStorage.setItem('ecc-course-files', JSON.stringify(v)) : localStorage.removeItem('ecc-course-files'); } catch (e) {} };
-const isAdmin = () => !!me && me.role === 'admin';
-const locked = item => item.section === 'control' && !isAdmin();
 
 function toast(msg, bad) {
   const t = document.createElement('div');
@@ -61,13 +55,12 @@ async function call(action, args = {}, timeout = 120000) {
   let res, r;
   try {
     // text/plain keeps this a "simple" request (no CORS preflight), which Apps Script requires
-    res = await fetch(ENDPOINT, { method: 'POST', redirect: 'follow', signal: ctl.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, args, token: me && me.token }) });
+    res = await fetch(ENDPOINT, { method: 'POST', redirect: 'follow', signal: ctl.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, args }) });
   } catch (e) {
     throw { error: 'net', message: e.name === 'AbortError' ? 'الخادم اتأخر في الرد، جرّب تاني' : 'تعذّر الاتصال بالخادم — اتأكد من الإنترنت وجرّب تاني' };
   } finally { clearTimeout(tm); }
   try { r = await res.json(); } catch (e) { throw { error: 'net', message: 'رد غير متوقع من الخادم (' + res.status + ')' }; }
   if (r && r.ok) return r.data;
-  if (r && r.error === 'auth' && me && action !== 'login') { keepMe(null); if (dlg.open) dlg.close(); render(); }
   throw (r && r.error) ? r : { error: 'server', message: 'حصل خطأ غير متوقع' };
 }
 
@@ -132,23 +125,16 @@ addEventListener('beforeunload', e => { if (jobs.some(j => ['wait', 'up'].includ
 
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
-  if (h.startsWith('setup=')) { view = { page: 'setup', key: h.slice(6) }; return render(); }
   const p = h.split('/').filter(Boolean), c = p[0] && courseOf(p[0].toUpperCase());
   if (c) {
     const year = /^20\d\d-20\d\d$/.test(p[1] || '') ? p[1] : '', item = year && itemByKey(p[2]);
     view = { page: year ? 'year' : 'course', c, year, item };
-    if (year && me) loadFiles(c.code, year);
+    if (year) loadFiles(c.code, year);
   } else view = { page: p[0] === 'follow' ? 'follow' : 'home', term: Number(p[p.length - 1]) === 2 ? 2 : 1 };
   render();
 }
 
 function render() {
-  const who = $('#who');
-  who.innerHTML = !me ? '' : `<span class="nm">${esc(me.name)} <span class="role">· ${isAdmin() ? 'المسؤول' : 'عضو قسم'}</span></span>
-    ${isAdmin() ? `<button class="icon-btn" data-act="settings" title="الإعدادات" aria-label="الإعدادات">${ico('gear')}</button>` : ''}
-    <button class="icon-btn" data-act="logout" title="خروج" aria-label="خروج">${ico('out')}</button>`;
-  if (view.page === 'setup') return renderSetup();
-  if (!me) return renderGate();
   if (!over) {
     app.innerHTML = overErr ? `<div class="banner">${esc(overErr)} <button class="btn sm" data-act="retry">جرّب تاني</button></div>` : '<div class="empty"><span class="spin"></span></div>';
     return;
@@ -156,47 +142,6 @@ function render() {
   const f = document.activeElement, focus = f && f.dataset ? f.dataset.keep : '';
   ({ home: renderHome, follow: renderFollow, course: renderCourse, year: renderYear })[view.page]();
   if (focus) { const el = $(`[data-keep="${CSS.escape(focus)}"]`); if (el) { el.focus({ preventScroll: true }); if (el.type === 'search') el.setSelectionRange(el.value.length, el.value.length); } }
-}
-
-/* ---------------- sign-in ---------------- */
-function renderGate() {
-  if ($('#gate')) return;
-  app.innerHTML = `<form class="gate" id="gate">
-    <h1>دخول أعضاء القسم</h1><p>كل اللي ترفعه بيتحفظ في ملف المقرر على طول.</p>
-    <label class="field"><span>اسمك</span><input name="name" autocomplete="name" maxlength="40" required></label>
-    <label class="field"><span>كود الدخول</span><input name="code" type="password" autocomplete="current-password" required></label>
-    <p class="err" role="alert" hidden></p>
-    <button class="btn primary">دخول</button></form>`;
-  $('#gate').onsubmit = submitWith('login', f => ({ name: f.name.value, code: f.code.value }), 'دخول');
-}
-
-function renderSetup() {
-  if ($('#setup')) return;
-  app.innerHTML = `<form class="gate" id="setup">
-    <h1>تجهيز الموقع لأول مرة</h1><p>اختار كودين. تقدر تغيّرهم بعدين من الإعدادات.</p>
-    <label class="field"><span>اسمك</span><input name="name" autocomplete="name" maxlength="40" required></label>
-    <label class="field"><span>كود أعضاء القسم</span><input name="staff" minlength="6" autocomplete="off" required>
-      <small>توزّعه على الزملاء: يرفعوا كل البنود ويفتحوا كل حاجة ما عدا الكنترول.</small></label>
-    <label class="field"><span>كود المسؤول</span><input name="admin" minlength="6" autocomplete="off" required>
-      <small>ليك إنت (واللي مسؤول عن الكنترول): بيفتح كل حاجة بما فيها الامتحان النهائي والدرجات.</small></label>
-    <p class="err" role="alert" hidden></p>
-    <button class="btn primary">حفظ ودخول</button></form>`;
-  $('#setup').onsubmit = submitWith('setup', f => ({ key: view.key, name: f.name.value, staff: f.staff.value, admin: f.admin.value }), 'حفظ ودخول');
-}
-
-function submitWith(action, read, label) {
-  return async e => {
-    e.preventDefault();
-    const f = e.target.elements, btn = $('button.primary', e.target), err = $('.err', e.target);
-    const args = read(f);
-    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; err.hidden = true;
-    try {
-      keepMe(await call(action, args));
-      app.innerHTML = '';
-      if (view.page === 'setup') history.replaceState(null, '', location.pathname + location.search);
-      over = null; route(); loadOverview();
-    } catch (x) { err.textContent = msgOf(x); err.hidden = false; btn.disabled = false; btn.textContent = label; }
-  };
 }
 
 /* ---------------- home & follow-up ---------------- */
@@ -262,7 +207,7 @@ function renderCourse() {
   const c = view.c, t = termOf(c);
   app.innerHTML = crumbs(`<span class="ltr">${c.code}</span>`) + `
     <div class="title-line"><span class="code ltr">${c.code}</span><h2 class="ltr">${esc(c.name)}</h2>
-      ${isAdmin() ? `<div class="side"><button class="btn sm" data-act="term">نقل ${TO_TERM[3 - t]}</button></div>` : ''}</div>
+      <div class="side"><button class="btn sm" data-act="term">نقل ${TO_TERM[3 - t]}</button></div></div>
     <div class="years">${yearsOf(c.code).map(y => {
       const p = progress(c.code, y);
       return `<a class="year" href="${link(c.code, y)}"><b class="ltr">${fmtYear(y)}</b><div class="p"><span>${p.done} من ${p.total} بند كامل</span>${bar(p)}</div></a>`;
@@ -275,10 +220,10 @@ function askYear() {
   for (let a = 2022; a < Number(have[have.length - 1].slice(0, 4)); a++) { const y = a + '-' + (a + 1); if (!have.includes(y)) old.push(y); }
   openDlg(`<h3>إضافة سنة دراسية</h3><p class="sub">هيتعمل فولدر جديد فاضي بنفس البنود لمادة <span class="ltr">${code}</span>.</p>
     <label class="field"><span>السنة</span><select id="ny"><option value="${next}">${fmtYear(next)} (الجاية)</option>${old.reverse().map(y => `<option value="${y}">${fmtYear(y)}</option>`).join('')}</select></label>
-    ${isAdmin() ? '<label class="tick"><input type="checkbox" id="nall"><span>ضيفها لكل مواد القسم مرة واحدة</span></label>' : ''}
+    <label class="tick"><input type="checkbox" id="nall"><span>ضيفها لكل مواد القسم مرة واحدة</span></label>
     <div class="go"><button class="btn primary" id="nok">إضافة</button><button class="btn" data-act="close">إلغاء</button></div>`);
   $('#nok').onclick = async e => {
-    const year = $('#ny').value, all = !!($('#nall') && $('#nall').checked);
+    const year = $('#ny').value, all = $('#nall').checked;
     busyBtn(e.currentTarget);
     try {
       await call('addYear', { code, year, all });
@@ -301,7 +246,7 @@ function renderYear() {
     <div class="binder ${item ? 'has-item' : ''}">
       <nav class="rail" aria-label="بنود ملف المقرر">${ORDER.map(s => {
         const its = ITEMS.filter(i => i.section === s), sp = progress(c.code, year, its);
-        return `<section class="s-${s}"><h3>${SECTIONS[s].ar}<span>${s === 'control' && !isAdmin() ? ico('lock') : ''}<b class="ltr" style="font-weight:500">${sp.done}/${sp.total}</b></span></h3>
+        return `<section class="s-${s}"><h3>${SECTIONS[s].ar}<span><b class="ltr" style="font-weight:500">${sp.done}/${sp.total}</b></span></h3>
           ${its.map(i => `<a class="tab" href="${link(c.code, year, i.key)}" ${item === i ? 'aria-current="page"' : ''}><span class="no">${i.no}</span>
             <span class="n"><b>${i.ar}</b><small class="ltr" title="${esc(i.title)}">${esc(i.title)}</small></span>${mark(stateOf(c.code, year, i))}</a>`).join('')}</section>`;
       }).join('')}</nav>
@@ -320,35 +265,34 @@ function overviewPane(c, year, p) {
 }
 
 function itemPane(c, year, item, key) {
-  const st = stateOf(c.code, year, item), lk = locked(item), i = ITEMS.indexOf(item), prev = ITEMS[i - 1], next = ITEMS[i + 1];
-  const others = lk ? [] : yearsOf(c.code).filter(y => y !== year && item.slots.some(s => s.key !== 'samples' && countsOf(c.code, y, item.key)[s.key]));
+  const st = stateOf(c.code, year, item), i = ITEMS.indexOf(item), prev = ITEMS[i - 1], next = ITEMS[i + 1];
+  const others = yearsOf(c.code).filter(y => y !== year && item.slots.some(s => s.key !== 'samples' && countsOf(c.code, y, item.key)[s.key]));
   return `<div class="pane-head"><span class="no">${item.no}</span>
       <div class="tt"><h3>${item.ar}</h3><p class="ltr">${esc(item.title)}</p></div>
       <div class="side">${mark(st)}<span style="margin-inline-start:3px">${STATE[st]}</span>
-        ${lk || st === 'done' || st === 'part' ? '' : `<button class="btn sm" style="margin-inline-start:8px" data-act="na">${st === 'na' ? 'رجّع البند' : 'لا ينطبق'}</button>`}</div></div>
-    ${lk ? `<div class="note">${ico('lock')}<span>تقدر ترفع هنا عادي، بس فتح الملفات وتصديرها ومسحها بكود المسؤول.</span></div>` : ''}
+        ${st === 'done' || st === 'part' ? '' : `<button class="btn sm" style="margin-inline-start:8px" data-act="na">${st === 'na' ? 'رجّع البند' : 'لا ينطبق'}</button>`}</div></div>
     ${st === 'na' ? '<div class="empty">البند ده متعلّم "لا ينطبق" على المادة دي، ومش محسوب في النواقص.</div>'
       : !files[key] ? (loadErr[key] ? '' : '<div class="empty"><span class="spin"></span></div>')
-      : item.slots.map(s => slotBlock(c, year, item, s, lk)).join('')}
+      : item.slots.map(s => slotBlock(c, year, item, s)).join('')}
     ${st !== 'na' && others.length ? `<div class="from"><span>انسخ نفس الملفات من سنة تانية:</span>${others.map(y => `<button class="btn sm" data-act="copy" data-year="${y}">${ico('copy')}<span class="ltr">${fmtYear(y)}</span></button>`).join('')}</div>` : ''}
     <div class="pager">${prev ? `<a class="btn sm" href="${link(c.code, year, prev.key)}">${ico('back')}${prev.ar}</a>` : '<span></span>'}
       <a class="btn sm only-m" href="${link(c.code, year)}">كل البنود</a>
       ${next ? `<a class="btn sm" href="${link(c.code, year, next.key)}">${next.ar}${ico('next')}</a>` : '<span></span>'}</div>`;
 }
 
-function slotBlock(c, year, item, slot, lk) {
+function slotBlock(c, year, item, slot) {
   const list = slotFiles(c.code, year, item.key, slot.key), mine = jobs.filter(j => j.code === c.code && j.year === year && j.item === item.key && j.slot === slot.key && ['wait', 'up', 'err'].includes(j.state)), turning = new Set(jobs.filter(j => j.code === c.code && j.year === year && j.item === item.key && j.slot === slot.key && j.state === 'pdf').map(j => j.name));
   const accept = '.pdf,.doc,.docx,.ppt,.pptx,.pps,.ppsx' + (slot.photos ? ',image/jpeg,image/png' : ''), slim = list.length || mine.length;
   const row = (f, i) => {
     const kind = KINDS[f.ext], name = `<bdi>${esc(f.name)}</bdi>`;
     return `<div class="row"><span class="badge ${kind}">${esc(f.ext.toUpperCase())}</span>
-      <div class="info">${lk ? `<span class="fname" title="${esc(f.name)}">${name}</span>` : `<button class="fname" data-act="open" data-id="${f.id}" title="${esc(f.name)}">${name}</button>`}
-        <div class="meta"><span class="ltr">${fmtSize(f.size)}</span><span>${fmtDate(f.at)}${f.by ? ' · ' + esc(f.by) : ''}</span>${kind === 'pdf' || lk ? '' : f.pdf ? '<span class="chip">نسخة PDF جاهزة</span>' : turning.has(f.name) ? '<span>بيتعمله نسخة PDF…</span>' : `<button class="link" data-act="conv" data-id="${f.id}">اعمل نسخة PDF</button>`}</div></div>
-      ${lk ? '' : `<div class="acts">
+      <div class="info"><button class="fname" data-act="open" data-id="${f.id}" title="${esc(f.name)}">${name}</button>
+        <div class="meta"><span class="ltr">${fmtSize(f.size)}</span><span>${fmtDate(f.at)}</span>${kind === 'pdf' ? '' : f.pdf ? '<span class="chip">نسخة PDF جاهزة</span>' : turning.has(f.name) ? '<span>بيتعمله نسخة PDF…</span>' : `<button class="link" data-act="conv" data-id="${f.id}">اعمل نسخة PDF</button>`}</div></div>
+      <div class="acts">
         ${list.length > 1 ? `<button class="icon-btn" data-act="up" data-id="${f.id}" data-keep="up${f.id}" aria-label="قدّم في الترتيب" title="قدّم في الترتيب" ${i ? '' : 'disabled'}>${ico('up')}</button><button class="icon-btn" data-act="down" data-id="${f.id}" data-keep="dn${f.id}" aria-label="أخّر في الترتيب" title="أخّر في الترتيب" ${i < list.length - 1 ? '' : 'disabled'}>${ico('down')}</button>` : ''}
         <button class="icon-btn" data-act="open" data-id="${f.id}" aria-label="عرض" title="عرض">${ico('eye')}</button>
         <button class="icon-btn" data-act="down1" data-id="${f.id}" aria-label="تحميل الأصل" title="تحميل الأصل">${ico('download')}</button>
-        <button class="icon-btn del" data-act="del" data-id="${f.id}" aria-label="مسح" title="مسح">${ico('trash')}</button></div>`}</div>`;
+        <button class="icon-btn del" data-act="del" data-id="${f.id}" aria-label="مسح" title="مسح">${ico('trash')}</button></div></div>`;
   };
   return `<div class="slot"><h4>${slot.label}${list.length ? `<span>${list.length}</span>` : ''}</h4>
     ${slot.hint ? `<p class="hint">${slot.hint}</p>` : ''}
@@ -438,7 +382,7 @@ async function runJob(j) {
     while (true) {
       try { r = await call('chunk', { uploadId, offset: off, data: await toB64(j.file.slice(off, off + UP_CHUNK)) }, 300000); fails = 0; }
       catch (e) {
-        if (['missing', 'input', 'file', 'auth'].includes(e.error) || ++fails > 4) throw e;
+        if (['missing', 'input', 'file'].includes(e.error) || ++fails > 4) throw e;
         await sleep(1500 * fails);
         try { r = await call('chunk', { uploadId }); } catch (e2) { if (e2.error === 'missing') throw e2; continue; }   // ask Drive where to resume
       }
@@ -448,11 +392,11 @@ async function runJob(j) {
     const f = r.file, key = keyOf(j.code, j.year);
     let counted = false;
     const put = () => {
-      if (f.id) fresh.set(f.id, { t: Date.now(), key, file: f });
+      fresh.set(f.id, { t: Date.now(), key, file: f });
       if (files[key]) {
         // the server replaced any older file with the same name in the same place
-        files[key].filter(x => x.id && x.id !== f.id && x.item === f.item && x.slot === f.slot && x.name === f.name).forEach(x => gone.set(x.id, Date.now()));
-        files[key] = files[key].filter(x => f.id ? !(x.item === f.item && x.slot === f.slot && x.name === f.name) : x !== f).concat(f);
+        files[key].filter(x => x.id !== f.id && x.item === f.item && x.slot === f.slot && x.name === f.name).forEach(x => gone.set(x.id, Date.now()));
+        files[key] = files[key].filter(x => !(x.item === f.item && x.slot === f.slot && x.name === f.name)).concat(f);
         recount(j.code, j.year);
       } else if (over && !counted) {
         const y = (over.counts[j.code] = over.counts[j.code] || {}), i = (y[j.year] = y[j.year] || {}), n = (i[j.item] = i[j.item] || {});
@@ -579,13 +523,12 @@ function askExport() {
   const { c, year } = view, key = keyOf(c.code, year);
   if (!files[key]) return toast('استنى لما الملفات تظهر', true);
   const busy = jobs.some(j => j.code === c.code && j.year === year && ['wait', 'up', 'pdf'].includes(j.state));
-  const miss = ITEMS.filter(i => !locked(i) && ['none', 'part'].includes(stateOf(c.code, year, i)));
+  const miss = ITEMS.filter(i => ['none', 'part'].includes(stateOf(c.code, year, i)));
   openDlg(`<h3>تصدير Course File في PDF واحد</h3><p class="sub">غلاف وفهرس بأرقام الصفحات، وقبل كل بند فاصل زي قالب القسم.</p>
     <label class="opt"><input type="radio" name="ex" value="digital" checked><span><b>نسخة رقمية</b><small>للعرض والإرسال، من غير صفحات فاضية.</small></span></label>
     <label class="opt"><input type="radio" name="ex" value="print"><span><b>نسخة للطباعة وش وضهر</b><small>كل فاصل لوحده على ورقة، وكل ملف بيبدأ على ورقة جديدة.</small></span></label>
     <label class="field"><span>المحاضرات</span><select id="eper"><option value="1">شريحة في كل صفحة</option><option value="2">شريحتين في الصفحة</option><option value="4">4 شرايح في الصفحة</option><option value="6">6 شرايح في الصفحة</option></select></label>
     ${miss.length ? `<p class="sub" style="margin-top:14px">فيه ${miss.length} بند ناقص. فواصلهم هتظهر من غير الملفات الناقصة.</p>` : ''}
-    ${isAdmin() ? '' : '<p class="sub" style="margin-top:8px">بنود الكنترول مش هتدخل في النسخة دي. محتاجة كود المسؤول.</p>'}
     ${busy ? '<p class="sub" style="margin-top:8px;color:var(--warn)">فيه ملفات لسه بتترفع. استنى تخلص عشان تدخل في التصدير.</p>' : ''}
     <div class="go"><button class="btn accent" id="ego">${ico('pdf')}تصدير</button><button class="btn" data-act="close">إلغاء</button></div>`);
   $('#ego').onclick = () => runExport(c, year, $('input[name=ex]:checked').value === 'print', Number($('#eper').value));
@@ -595,7 +538,7 @@ async function runExport(c, year, print, perSheet) {
   const all = files[keyOf(c.code, year)], term = termOf(c), na = naOf(c.code, year);
   const spec = {
     code: c.code, title: c.name, level: 'Level ' + c.level, semester: `${term === 1 ? 'First Semester (Fall)' : 'Second Semester (Spring)'} ${year}`, print, perSheet,
-    items: ITEMS.map(i => ({ ...i, na: na.includes(i.key), locked: locked(i), slots: i.slots.map(s => ({ key: s.key, files: slotFiles(c.code, year, i.key, s.key) })) }))
+    items: ITEMS.map(i => ({ ...i, na: na.includes(i.key), slots: i.slots.map(s => ({ key: s.key, files: slotFiles(c.code, year, i.key, s.key) })) }))
   };
   let stop = false;
   const body = html => { $('.in', dlg).innerHTML = html; };
@@ -603,7 +546,7 @@ async function runExport(c, year, print, perSheet) {
     <p class="sub" style="margin-top:12px">سيب الصفحة مفتوحة لحد ما يخلص.</p><div class="go"><button class="btn" data-act="close">إلغاء</button></div>`);
   dlg.addEventListener('close', () => { stop = true; }, { once: true });
   // Files come down three at a time, ahead of the merge, which takes them in order.
-  const need = spec.items.filter(i => !i.na && !i.locked).flatMap(i => i.slots.flatMap(s => s.files)), got = new Map();
+  const need = spec.items.filter(i => !i.na).flatMap(i => i.slots.flatMap(s => s.files)), got = new Map();
   let ptr = 0, merged = 0;
   const ahead = async () => {
     while (ptr < need.length && !stop) {
@@ -640,23 +583,6 @@ async function runExport(c, year, print, perSheet) {
   }
 }
 
-/* ---------------- settings ---------------- */
-function askSettings() {
-  openDlg(`<h3>الإعدادات</h3>
-    ${over && over.root ? `<p style="margin-top:12px"><a class="btn" href="https://drive.google.com/drive/folders/${esc(over.root)}" target="_blank" rel="noopener">افتح فولدر الملفات على Google Drive</a></p>` : ''}
-    <form id="codes"><p style="font-weight:600;margin-top:22px">تغيير الأكواد</p><p class="sub">كل الأجهزة هتخرج وتدخل بالكود الجديد.</p>
-      <label class="field"><span>كود أعضاء القسم</span><input name="staff" minlength="6" autocomplete="off" required></label>
-      <label class="field"><span>كود المسؤول</span><input name="admin" minlength="6" autocomplete="off" required></label>
-      <div class="go"><button class="btn primary">حفظ الأكواد</button><button type="button" class="btn" data-act="close">إغلاق</button></div></form>`);
-  $('#codes').onsubmit = async e => {
-    e.preventDefault();
-    const f = e.target.elements, args = { staff: f.staff.value, admin: f.admin.value }, btn = $('.primary', e.target);
-    busyBtn(btn);
-    try { keepMe(await call('setCodes', args)); dlg.close(); toast('الأكواد اتغيرت'); }
-    catch (x) { btn.disabled = false; btn.textContent = 'حفظ الأكواد'; toast(msgOf(x), true); }
-  };
-}
-
 function askTerm() {
   const c = view.c, to = 3 - termOf(c);
   openDlg(`<h3>نقل المادة ${TO_TERM[to]}؟</h3><p class="sub"><span class="ltr">${c.code}</span> هتظهر مع مواد ${TERMS[to]}، والغلاف هيتكتب عليه نفس الترم. الملفات مش هتتأثر.</p>
@@ -681,8 +607,7 @@ function busyBtn(b) { if (!b) return; b.disabled = true; b.innerHTML = '<span cl
 const ACTS = {
   retry: () => { overErr = ''; over = null; render(); loadOverview(); },
   reload: () => { delete loadErr[keyOf(view.c.code, view.year)]; render(); loadFiles(view.c.code, view.year); },
-  logout: () => { if (jobs.some(j => ['wait', 'up'].includes(j.state))) return toast('استنى لما الرفع يخلص', true); keepMe(null); over = null; Object.keys(files).forEach(k => delete files[k]); jobs = []; paintTray(); render(); },
-  settings: askSettings, term: askTerm, addyear: askYear, export: askExport,
+  term: askTerm, addyear: askYear, export: askExport,
   close: () => dlg.close(),
   pick: b => pick(b.dataset.slot, b.dataset.accept),
   open: b => openFile(findFile(b.dataset.id)),
@@ -716,4 +641,4 @@ document.addEventListener('drop', e => {
 });
 
 route();
-if (me) loadOverview();
+loadOverview();

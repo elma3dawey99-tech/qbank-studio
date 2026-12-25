@@ -7,15 +7,12 @@
  *   "Course Files - ECC" / "<CODE> - <name>" / "<academic year>" / "<NN - item>" [/ "<slot>"] / files
  *                        / "PDF copies" / PDF versions of the Word and PowerPoint files (used by the export)
  * Every file carries private app tags (Drive appProperties), which are the only index the tool uses:
- *   cf=1, c=course code, y=academic year, i=item, s=slot, n=uploader, o=manual order
+ *   cf=1, c=course code, y=academic year, i=item, s=slot, o=manual order
  *   PDF copies: cfp=1, of=<original file id>, plus the same c / y / i / s.
  * Only files with these tags can be read, converted, moved or removed through the API.
  *
- * The page (ecc-qbank.pages.dev/course-files/) talks JSON:  POST {action, token, args} -> {ok, data} | {error, message}
- *
- * Two access codes, chosen by the owner on first use and stored hashed:
- *   staff — uploads everywhere, opens and exports everything except the control-office items
- *   admin — everything, plus settings
+ * The page (ecc-qbank.pages.dev/course-files/) talks JSON:  POST {action, args} -> {ok, data} | {error, message}
+ * Open link by the owner's decision (Dec 2026): no accounts and no codes, for every item, the control-office ones included.
  */
 
 var ROOT_NAME = 'Course Files - ECC';
@@ -23,32 +20,31 @@ var BASE_YEAR = '2026-2027';               // every course starts with this fold
 var MAX_FILE = 300 * 1024 * 1024;
 var MAX_CHUNK = 12 * 1024 * 1024;
 var MAX_READ = 8 * 1024 * 1024;
-var SESSION_DAYS = 30;
 var API_FILES = 'https://www.googleapis.com/drive/v3/files';
 var FOLDER = 'application/vnd.google-apps.folder';
 var KINDS = { pptx: 'slides', ppt: 'slides', ppsx: 'slides', pps: 'slides', docx: 'doc', doc: 'doc', pdf: 'pdf' };
 var GOOGLE_TYPE = { slides: 'application/vnd.google-apps.presentation', doc: 'application/vnd.google-apps.document' };
 var FILE_FIELDS = 'id,name,size,createdTime,appProperties';
 
-/* Must match course-files/items.js: key -> [number, folder title, slots, control-office item?] */
+/* Must match course-files/items.js: key -> [number, folder title, slots] */
 var ITEMS = {
-  spec:       [1,  'Approved Course Specification & Course Matrices', ['main'], false],
-  cv:         [2,  'CV(s) of the Course Instructor(s)', ['main'], false],
-  timetable:  [3,  'Course Timetable', ['main'], false],
-  students:   [4,  'List of Students Enrolled in the Course', ['main'], false],
-  attendance: [5,  'Attendance Sheets for Lectures and Practical Sessions', ['main'], false],
-  schedule:   [6,  'Timeline for Teaching the Course Topics', ['main'], false],
-  material:   [7,  'Course Material and Lectures', ['main'], false],
-  activities: [8,  'Samples of Learning and Teaching Activities and Student Assignments', ['main', 'samples'], false],
-  quizzes:    [9,  'Class Work Exams (Quizzes)', ['main', 'samples'], false],
-  midterm:    [10, 'Midterm Exam with Model Answer', ['exam', 'answer', 'samples'], false],
-  practical:  [11, 'Practical Exam with Model Answer', ['exam', 'answer', 'samples'], false],
-  final:      [12, 'Final Exam with Model Answer', ['exam', 'answer'], true],
-  blueprint:  [13, 'Exam Blueprint', ['main'], true],
-  classwork:  [14, 'Class Work Mark List', ['main'], true],
-  evaluation: [15, 'Student Course Evaluation', ['main'], false],
-  reports:    [16, 'Course Reports', ['main'], false],
-  results:    [17, 'Final Result and Course Statistics', ['main'], true]
+  spec:       [1,  'Approved Course Specification & Course Matrices', ['main']],
+  cv:         [2,  'CV(s) of the Course Instructor(s)', ['main']],
+  timetable:  [3,  'Course Timetable', ['main']],
+  students:   [4,  'List of Students Enrolled in the Course', ['main']],
+  attendance: [5,  'Attendance Sheets for Lectures and Practical Sessions', ['main']],
+  schedule:   [6,  'Timeline for Teaching the Course Topics', ['main']],
+  material:   [7,  'Course Material and Lectures', ['main']],
+  activities: [8,  'Samples of Learning and Teaching Activities and Student Assignments', ['main', 'samples']],
+  quizzes:    [9,  'Class Work Exams (Quizzes)', ['main', 'samples']],
+  midterm:    [10, 'Midterm Exam with Model Answer', ['exam', 'answer', 'samples']],
+  practical:  [11, 'Practical Exam with Model Answer', ['exam', 'answer', 'samples']],
+  final:      [12, 'Final Exam with Model Answer', ['exam', 'answer']],
+  blueprint:  [13, 'Exam Blueprint', ['main']],
+  classwork:  [14, 'Class Work Mark List', ['main']],
+  evaluation: [15, 'Student Course Evaluation', ['main']],
+  reports:    [16, 'Course Reports', ['main']],
+  results:    [17, 'Final Result and Course Statistics', ['main']]
 };
 var SLOT_FOLDER = { exam: 'Exam', answer: 'Model Answer', samples: 'Evaluated Student Samples' };
 
@@ -96,9 +92,8 @@ function doPost(e) {
   catch (x) { return json_({ error: 'input', message: 'طلب غير صالح' }); }
   try {
     var action = String(req.action || ''), args = req.args || {};
-    if (PUBLIC.hasOwnProperty(action)) return json_({ ok: true, data: PUBLIC[action](args) });
     if (!API.hasOwnProperty(action)) fail_('input', 'إجراء غير معروف');
-    return json_({ ok: true, data: API[action](args, session_(req.token)) });
+    return json_({ ok: true, data: API[action](args) });
   } catch (err) {
     if (err && err.qb) return json_({ error: err.code, message: err.message });
     console.error(err && err.stack || err);
@@ -110,26 +105,16 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-/**
- * Run from the editor: once to grant the permissions and get the first-use link,
- * and again whenever the codes are forgotten (see resetCodes).
- */
+/** Run once from the editor to grant the permissions and make the root folder. */
 function setup() {
   rootFolder_();
-  var p = props_();
-  if (p.getProperty('CODES')) { console.log('الأكواد متسجلة بالفعل. لو اتنست شغّل resetCodes.'); return 'ready'; }
-  var key = p.getProperty('SETUP_KEY');
-  if (!key) { key = hex_(24); p.setProperty('SETUP_KEY', key); }
-  console.log('رابط أول استخدام (مرة واحدة): https://ecc-qbank.pages.dev/course-files/#setup=' + key);
-  return key;
+  ['CODES', 'SECRET', 'SETUP_KEY'].forEach(function (k) { props_().deleteProperty(k); });   // left from the first version, which had access codes
+  return 'ok';
 }
-
-/** Run from the editor when the codes are forgotten: signs everyone out and prints a new first-use link. No file is touched. */
-function resetCodes() { props_().deleteProperty('CODES'); props_().deleteProperty('SETUP_KEY'); return setup(); }
 
 /** Health check, run from the editor: a small Word file goes through every step on the real Drive (year 2039-2040), then everything it made is trashed. */
 function selfTest() {
-  var log = [], me = { admin: true, name: 'selfTest' }, staff = { admin: false, name: 'selfTest' }, at = { code: 'ECC211', year: '2039-2040' };
+  var log = [], at = { code: 'ECC211', year: '2039-2040' };
   var step = function (name, fn) { var t = Date.now(), r = fn(); log.push(name + ': ' + (r === false ? 'FAILED' : 'ok') + ' ' + (Date.now() - t) + 'ms'); return r; };
   var part = function (name, xml) { return Utilities.newBlob('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + xml, 'application/xml', name); };
   var docx = Utilities.zip([
@@ -137,23 +122,20 @@ function selfTest() {
     part('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
     part('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Self test - \u0627\u062e\u062a\u0628\u0627\u0631</w:t></w:r></w:p></w:body></w:document>')
   ]).getBytes();
-  var send = function (s, item, slot) {
-    var up = API.start({ code: at.code, year: at.year, item: item, slot: slot, name: 'self test.docx', size: docx.length }, s), half = 0;
-    return merge_(API.chunk({ uploadId: up.uploadId, offset: half, data: Utilities.base64Encode(docx) }, s), up);
+  var send = function (item, slot) {
+    var up = API.start({ code: at.code, year: at.year, item: item, slot: slot, name: 'self test.docx', size: docx.length });
+    return merge_(API.chunk({ uploadId: up.uploadId, offset: 0, data: Utilities.base64Encode(docx) }), up);
   };
   try {
-    var a = step('upload', function () { var r = send(me, 'midterm', 'exam'); return r.done && r.file.id ? r : false; });
-    var pdf = step('convert to PDF', function () { return API.convert({ id: a.file.id }, me); });
-    step('read PDF', function () { var r = API.read({ id: pdf.id, offset: 0, length: 5 }, staff); return Utilities.newBlob(Utilities.base64Decode(r.data)).getDataAsString() === '%PDF-'; });
+    var a = step('upload', function () { var r = send('midterm', 'exam'); return r.done && r.file.id ? r : false; });
+    var pdf = step('convert to PDF', function () { return API.convert({ id: a.file.id }); });
+    step('read PDF', function () { var r = API.read({ id: pdf.id, offset: 0, length: 5 }); return Utilities.newBlob(Utilities.base64Decode(r.data)).getDataAsString() === '%PDF-'; });
     Utilities.sleep(3000);
-    step('list', function () { var l = API.list(at, staff); return l.length === 1 && l[0].item === 'midterm' && l[0].by === 'selfTest' && !!l[0].pdf; });
+    step('list', function () { var l = API.list(at); return l.length === 1 && l[0].item === 'midterm' && !!l[0].pdf; });
     step('counts', function () { return !!counts_().ECC211['2039-2040'].midterm; });
-    step('order', function () { return API.order(merge_(at, { item: 'midterm', slot: 'exam', ids: [a.file.id] }), me); });
-    step('copy to another year', function () { return API.copyItem({ code: at.code, from: at.year, to: '2038-2039', item: 'midterm' }, me).length === 1; });
-    var f = step('staff upload to control', function () { var r = send(staff, 'final', 'exam'); return r.done && r.file.locked && !r.file.id ? r : false; });
-    step('staff convert, no id back', function () { return !API.convert({ uploadId: f.uploadId }, staff).id; });
-    step('staff cannot open control', function () { var id = JSON.parse(CacheService.getScriptCache().get('up_' + f.uploadId)).done.id; try { API.read({ id: id }, staff); return false; } catch (e) { return e.code === 'denied'; } });
-    step('remove', function () { return API.remove({ id: a.file.id }, me); });
+    step('order', function () { return API.order(merge_(at, { item: 'midterm', slot: 'exam', ids: [a.file.id] })); });
+    step('copy to another year', function () { return API.copyItem({ code: at.code, from: at.year, to: '2038-2039', item: 'midterm' }).length === 1; });
+    step('remove', function () { return API.remove({ id: a.file.id }); });
   } catch (e) { log.push('STOPPED: ' + e.message + ' ' + e.stack); }
   var p = props_();
   ['2038-2039', '2039-2040'].forEach(function (y) {
@@ -167,95 +149,26 @@ function selfTest() {
   return log;
 }
 
-/* ===================== Access ===================== */
-var PUBLIC = {
-  status: function () { return { ready: !!props_().getProperty('CODES') }; },
-
-  /** First use: the owner types the two codes; needs the one-time key that setup() printed in the editor. */
-  setup: function (a) {
-    return withLock_(function () {
-      var p = props_(), key = p.getProperty('SETUP_KEY');
-      if (p.getProperty('CODES')) fail_('input', 'الأكواد متسجلة بالفعل');
-      if (!key || !same_(key, str_(a.key, 60))) fail_('auth', 'رابط الإعداد غير صحيح');
-      saveCodes_(a.staff, a.admin);
-      p.deleteProperty('SETUP_KEY');
-      return newSession_('admin', name_(a.name));
-    });
-  },
-
-  login: function (a) {
-    var raw = props_().getProperty('CODES');
-    if (!raw) fail_('setup', 'الموقع لسه متجهزش — كلّم المسؤول');
-    var cache = CacheService.getScriptCache(), fails = Number(cache.get('fails')) || 0;
-    if (fails >= 25) fail_('busy', 'محاولات غلط كتير — جرّب بعد 10 دقايق');
-    var c = JSON.parse(raw), code = str_(a.code, 100), name = name_(a.name);
-    var role = same_(hash_(code, c.salt), c.admin) ? 'admin' : same_(hash_(code, c.salt), c.staff) ? 'staff' : '';
-    if (!role) { cache.put('fails', String(fails + 1), 600); fail_('auth', 'الكود غير صحيح'); }
-    return newSession_(role, name);
-  }
-};
-
-function saveCodes_(staff, admin) {
-  staff = str_(staff, 100); admin = str_(admin, 100);
-  if (staff.length < 6 || admin.length < 6) fail_('input', 'كل كود لازم يكون 6 حروف أو أرقام على الأقل');
-  if (staff === admin) fail_('input', 'الكودين لازم يكونوا مختلفين');
-  var salt = hex_(32);
-  props_().setProperty('CODES', JSON.stringify({ salt: salt, staff: hash_(staff, salt), admin: hash_(admin, salt), v: hex_(8) }));
-}
-
-function secret_() {
-  var p = props_(), s = p.getProperty('SECRET');
-  if (!s) { s = hex_(64); p.setProperty('SECRET', s); }
-  return s;
-}
-
-function hash_(code, salt) {
-  var h = salt + '|' + code;
-  for (var i = 0; i < 300; i++) h = Utilities.base64Encode(Utilities.computeHmacSha256Signature(h, salt, Utilities.Charset.UTF_8));
-  return h;
-}
-
-function sign_(text) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(text, secret_(), Utilities.Charset.UTF_8)); }
-
-function newSession_(role, name) {
-  var v = JSON.parse(props_().getProperty('CODES')).v;
-  var body = Utilities.base64EncodeWebSafe(JSON.stringify({ r: role, n: name, v: v, x: Date.now() + SESSION_DAYS * 86400000 }), Utilities.Charset.UTF_8);
-  return { token: body + '.' + sign_(body), role: role, name: name };
-}
-
-function session_(token) {
-  var parts = String(token || '').split('.'), s = null;
-  if (parts.length === 2 && same_(sign_(parts[0]), parts[1])) {
-    try { s = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString('UTF-8')); } catch (e) {}
-  }
-  var codes = props_().getProperty('CODES');
-  if (!s || !codes || s.x < Date.now() || s.v !== JSON.parse(codes).v) fail_('auth', 'سجّل الدخول تاني');
-  return { admin: s.r === 'admin', name: s.n };
-}
-
-function admin_(s) { if (!s.admin) fail_('denied', 'الخطوة دي للمسؤول بس'); }
-function open_(s, item) { if (ITEMS[item][3] && !s.admin) fail_('denied', 'بنود الكنترول بتتفتح بكود المسؤول بس'); }
-
-/* ===================== API (needs a session) ===================== */
+/* ===================== API ===================== */
 var API = {
   /** Everything the home page needs: file counts, academic years, term moves and "not applicable" marks. */
-  overview: function (a, s) {
+  overview: function (a) {
     var all = props_().getProperties(), years = {}, terms = {}, na = {};
     CATALOG.forEach(function (c) { years[c[0]] = yearsOf_(c[0], all); });
     for (var k in all) {
       if (k.indexOf('T_') === 0) terms[k.slice(2)] = Number(all[k]);
       if (k.indexOf('NA_') === 0 && all[k]) na[k.slice(3)] = all[k].split(',');
     }
-    return { years: years, terms: terms, na: na, counts: counts_(), root: s.admin ? all.ROOT_ID || '' : '' };
+    return { years: years, terms: terms, na: na, counts: counts_() };
   },
 
-  /** Files of one course in one academic year. Control-office files are listed without an id for staff. */
-  list: function (a, s) {
+  /** Files of one course in one academic year. */
+  list: function (a) {
     var code = code_(a.code), year = year_(a.year);
-    return listFiles_(code, year).map(function (f) { return hide_(f, s); });
+    return listFiles_(code, year);
   },
 
-  start: function (a, s) {
+  start: function (a) {
     var code = code_(a.code), year = year_(a.year), item = item_(a.item), slot = slot_(item, a.slot);
     var name = fileName_(a.name), size = Math.round(Number(a.size));
     if (!(size > 0)) fail_('input', 'الملف ده فاضي');
@@ -263,22 +176,22 @@ var API = {
     var res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
       method: 'post', contentType: 'application/json; charset=UTF-8',
       headers: merge_(bearer_(), { 'X-Upload-Content-Length': String(size) }),
-      payload: JSON.stringify({ name: name, parents: [itemFolder_(code, year, item, slot)], appProperties: { cf: '1', c: code, y: year, i: item, s: slot, n: s.name } }),
+      payload: JSON.stringify({ name: name, parents: [itemFolder_(code, year, item, slot)], appProperties: { cf: '1', c: code, y: year, i: item, s: slot } }),
       muteHttpExceptions: true
     });
     var url = header_(res, 'Location');
     if (res.getResponseCode() !== 200 || !url) fail_('server', 'تعذّر بدء الرفع على Drive (' + res.getResponseCode() + ')');
     var id = hex_(32);
-    CacheService.getScriptCache().put('up_' + id, JSON.stringify({ url: url, size: size, code: code, year: year, item: item, slot: slot, name: name, by: s.name }), 21600);
+    CacheService.getScriptCache().put('up_' + id, JSON.stringify({ url: url, size: size, code: code, year: year, item: item, slot: slot, name: name }), 21600);
     return { uploadId: id };
   },
 
   /** Sends one piece ({uploadId, offset, data: base64}); without `data` it only asks Drive where to resume. */
-  chunk: function (a, s) {
+  chunk: function (a) {
     var cache = CacheService.getScriptCache(), key = 'up_' + str_(a.uploadId, 40), raw = cache.get(key);
     if (!raw) fail_('missing', 'جلسة الرفع انتهت — ارفع الملف تاني');
     var up = JSON.parse(raw), range = 'bytes */' + up.size, bytes = null;
-    if (up.done) return { done: true, file: hide_(up.done, s) };
+    if (up.done) return { done: true, file: up.done };
     if (a.data) {
       bytes = Utilities.base64Decode(String(a.data));
       var off = Math.round(Number(a.offset)) || 0;
@@ -295,37 +208,33 @@ var API = {
     if (status === 200 || status === 201) {
       var file = info_({
         id: JSON.parse(res.getContentText()).id, name: up.name, size: up.size, createdTime: new Date().toISOString(),
-        appProperties: { i: up.item, s: up.slot, n: up.by }
+        appProperties: { i: up.item, s: up.slot }
       }, {});
-      // Same name in the same place = a newer version. Staff can't replace a control-office file they can't open: both are kept.
-      if (!ITEMS[up.item][3] || s.admin) replaceOlder_(up, file.id);
+      replaceOlder_(up, file.id);                    // same name in the same place = a newer version
       up.done = file;
       cache.put(key, JSON.stringify(up), 3600);
       changed_();
-      return { done: true, file: hide_(file, s) };
+      return { done: true, file: file };
     }
     if (status === 404 || status === 410) fail_('missing', 'جلسة الرفع انتهت — ارفع الملف تاني');
     fail_('server', 'Drive رفض الجزء ده (' + status + ')');
   },
 
-  /** Makes (or returns) the PDF copy of a Word / PowerPoint file. Takes the file id, or the upload id right after an upload (staff get no id for control-office files). */
-  convert: function (a, s) {
+  /** Makes (or returns) the PDF copy of a Word / PowerPoint file. Takes the file id, or the upload id right after an upload. */
+  convert: function (a) {
     var id = a.id;
     if (!id && a.uploadId) {
       var raw = CacheService.getScriptCache().get('up_' + str_(a.uploadId, 40)), up = raw && JSON.parse(raw);
       if (!up || !up.done) fail_('missing', 'الملف مش موجود');
       id = up.done.id;
     }
-    var f = ownFile_(id), t = f.appProperties, kind = KINDS[ext_(f.name)];
-    if (!a.uploadId) open_(s, t.i);
-    var out = convert_(f, kind);
-    return ITEMS[t.i][3] && !s.admin ? { size: out.size } : out;
+    var f = ownFile_(id);
+    return convert_(f, KINDS[ext_(f.name)]);
   },
 
   /** One piece of a file's bytes, base64. */
-  read: function (a, s) {
+  read: function (a) {
     var f = ownFile_(a.id), size = Number(f.size) || 0;
-    open_(s, f.appProperties.i);
     var off = Math.max(0, Math.round(Number(a.offset)) || 0);
     var len = Math.max(1, Math.min(MAX_READ, Math.round(Number(a.length)) || MAX_READ));
     if (off >= size) return { data: '', size: size };
@@ -339,19 +248,17 @@ var API = {
   },
 
   /** Moves a file and its PDF copy to the Drive trash (recoverable for 30 days). */
-  remove: function (a, s) {
+  remove: function (a) {
     var f = ownFile_(a.id);
     if (f.appProperties.cf !== '1') fail_('missing', 'الملف مش موجود');
-    open_(s, f.appProperties.i);
     trash_([f.id].concat(copiesOf_(f.id).map(function (x) { return x.id; })));
     changed_();
     return true;
   },
 
   /** Saves the order the files take in the page and in the exported PDF. */
-  order: function (a, s) {
+  order: function (a) {
     var code = code_(a.code), year = year_(a.year), item = item_(a.item), slot = slot_(item, a.slot), have = {};
-    open_(s, item);
     listFiles_(code, year).forEach(function (f) { if (f.item === item && f.slot === slot) have[f.id] = true; });
     var ids = (a.ids || []).slice(0, 200).filter(function (id) { return have[id]; });
     fetchAll_(ids.map(function (id, i) { return { url: API_FILES + '/' + id + '?fields=id', method: 'patch', body: { appProperties: { o: String(i + 1) } } }; }));
@@ -359,9 +266,8 @@ var API = {
   },
 
   /** Brings an item's files over from another academic year of the same course. */
-  copyItem: function (a, s) {
+  copyItem: function (a) {
     var code = code_(a.code), from = year_(a.from), to = year_(a.to), item = item_(a.item);
-    open_(s, item);
     if (from === to) fail_('input', 'اختار سنة تانية');
     var there = {}, src = [];
     listFiles_(code, to).forEach(function (f) { if (f.item === item) there[f.slot + '/' + f.name] = true; });
@@ -370,7 +276,7 @@ var API = {
     if (!src.length) return [];
     var tag = function (f, more) { return merge_({ c: code, y: to, i: item, s: f.slot }, more); };
     var made = fetchAll_(src.map(function (f) {
-      var props = tag(f, { cf: '1', n: s.name });
+      var props = tag(f, { cf: '1' });
       if (f.o) props.o = String(f.o);
       return { url: API_FILES + '/' + f.id + '/copy?fields=' + encodeURIComponent(FILE_FIELDS), method: 'post', body: { name: f.name, parents: [itemFolder_(code, to, item, f.slot)], appProperties: props } };
     }));
@@ -382,12 +288,11 @@ var API = {
     var idx = {};
     withPdf.forEach(function (p, i) { if (pdfs[i]) idx[p[1].id] = { id: pdfs[i].id, size: Number(pdfs[i].size) }; });
     changed_();
-    return made.filter(Boolean).map(function (f) { return hide_(info_(f, idx), s); });
+    return made.filter(Boolean).map(function (f) { return info_(f, idx); });
   },
 
-  /** For one course, or (admin) for every course at once. */
-  addYear: function (a, s) {
-    if (a.all) admin_(s);
+  /** For one course, or for every course at once. */
+  addYear: function (a) {
     var year = year_(a.year), code = a.all ? '' : code_(a.code);
     withLock_(function () {
       var key = code ? 'Y_' + code : 'Y_ALL', p = props_(), list = (p.getProperty(key) || '').split(',').filter(Boolean);
@@ -398,8 +303,7 @@ var API = {
   },
 
   /** Only an empty year can be removed. */
-  removeYear: function (a, s) {
-    admin_(s);
+  removeYear: function (a) {
     var year = year_(a.year), code = code_(a.code);
     if (year === BASE_YEAR) fail_('input', 'السنة دي أساسية ومش بتتمسح');
     if (listFiles_(code, year).length) fail_('input', 'السنة فيها ملفات — امسح الملفات الأول');
@@ -413,9 +317,8 @@ var API = {
   },
 
   /** Marks an item as not applicable (e.g. no practical exam), so it isn't counted as missing. */
-  setNa: function (a, s) {
+  setNa: function (a) {
     var code = code_(a.code), year = year_(a.year), item = item_(a.item), key = 'NA_' + code + '_' + year;
-    open_(s, item);
     return withLock_(function () {
       var p = props_(), list = (p.getProperty(key) || '').split(',').filter(function (x) { return x && x !== item; });
       if (a.on) list.push(item);
@@ -424,18 +327,11 @@ var API = {
     });
   },
 
-  setTerm: function (a, s) {
-    admin_(s);
+  setTerm: function (a) {
     var term = Number(a.term);
     if (term !== 1 && term !== 2) fail_('input', 'ترم غير صالح');
     props_().setProperty('T_' + code_(a.code), String(term));
     return true;
-  },
-
-  /** Changing the codes signs everyone out; the caller gets a fresh session. */
-  setCodes: function (a, s) {
-    admin_(s);
-    return withLock_(function () { saveCodes_(a.staff, a.admin); return newSession_('admin', s.name); });
   }
 };
 
@@ -484,14 +380,9 @@ function listFiles_(code, year) {
 function info_(f, idx) {
   var t = f.appProperties || {}, ext = ext_(f.name), size = Number(f.size) || 0;
   return {
-    id: f.id, name: f.name, ext: ext, size: size, at: Date.parse(f.createdTime) || Date.now(), by: t.n || '',
+    id: f.id, name: f.name, ext: ext, size: size, at: Date.parse(f.createdTime) || Date.now(),
     item: t.i, slot: t.s, o: Number(t.o) || 0, pdf: ext === 'pdf' ? { id: f.id, size: size } : (idx[f.id] || null)
   };
-}
-
-function hide_(f, s) {
-  if (s.admin || !ITEMS[f.item][3]) return f;
-  return { locked: true, name: f.name, ext: f.ext, size: f.size, at: f.at, by: f.by, item: f.item, slot: f.slot, o: f.o };
 }
 
 function copiesOf_(id) { return query_(tagQuery_({ cfp: '1', of: id }), 'id,size'); }
@@ -635,13 +526,6 @@ function year_(v) {
 function item_(v) { v = str_(v, 20); if (!ITEMS.hasOwnProperty(v)) fail_('input', 'بند غير معروف'); return v; }
 function slot_(item, v) { v = str_(v, 20) || 'main'; if (ITEMS[item][2].indexOf(v) < 0) fail_('input', 'مكان غير معروف'); return v; }
 
-/** Uploader's name: letters of any language, digits and simple punctuation; Drive allows 124 bytes for a tag. */
-function name_(v) {
-  var n = str_(v, 40).replace(/[<>"'\\\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (n.length < 2) fail_('input', 'اكتب اسمك');
-  return n;
-}
-
 function ext_(name) { var m = /\.([A-Za-z0-9]+)$/.exec(String(name)); return m ? m[1].toLowerCase() : ''; }
 
 function fileName_(v) {
@@ -684,14 +568,6 @@ function withLock_(fn) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) fail_('busy', 'الخادم مشغول، جرّب كمان ثواني');
   try { return fn(); } finally { lock.releaseLock(); }
-}
-
-/** Compares without leaking where the first difference is. */
-function same_(a, b) {
-  a = String(a); b = String(b);
-  var d = a.length ^ b.length;
-  for (var i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0);
-  return d === 0;
 }
 
 function fail_(code, msg) { var e = new Error(msg); e.qb = true; e.code = code; throw e; }

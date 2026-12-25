@@ -34,7 +34,7 @@ function wrap(text, font, size, width) {
 }
 
 /**
- * spec = { code, title, level, semester, items: [{ no, title, na, locked, slots: [{ key, files: [{ name, pdfBytesOf }] }] }],
+ * spec = { code, title, level, semester, items: [{ no, title, na, slots: [{ key, files: [{ name, pdfBytesOf }] }] }],
  *          print: bool, perSheet: 1|2|4|6, logo: Uint8Array }
  * getBytes(file) -> Uint8Array of the file's PDF version. onStep({ done, total, name }).
  * Returns { bytes, pages, problems: [{ item, name, why }] }.
@@ -97,7 +97,7 @@ export async function buildCourseFile(spec, getBytes, onStep = () => {}) {
     return doc.getPageCount();
   };
 
-  const problems = [], outline = [], total = spec.items.reduce((n, i) => n + (i.locked || i.na ? 0 : i.slots.reduce((m, s) => m + s.files.length, 0)), 0);
+  const problems = [], outline = [], total = spec.items.reduce((n, i) => n + (i.na ? 0 : i.slots.reduce((m, s) => m + s.files.length, 0)), 0);
   let done = 0;
 
   const addPages = async (src, perSheet) => {
@@ -124,7 +124,7 @@ export async function buildCourseFile(spec, getBytes, onStep = () => {}) {
   };
 
   for (const item of spec.items) {
-    if (item.locked || item.na) { outline.push({ item, page: 0 }); continue; }
+    if (item.na) { outline.push({ item, page: 0 }); continue; }
     const entry = { item, page: divider(item.title), kids: [] };
     outline.push(entry);
     for (const slot of item.slots) {
@@ -167,7 +167,7 @@ export async function buildCourseFile(spec, getBytes, onStep = () => {}) {
     for (const { item, page } of list) {
       const x = X + c * colW + 10, lines = wrap(item.title, sans, 11, colW - 86), top = y + 12;
       toc.drawText(item.no + '.', { x, y, size: 11, font: sans, color: NAVY });
-      const mark = page ? String(page) : item.na ? 'N/A' : '-';
+      const mark = page ? String(page) : 'N/A';
       toc.drawText(mark, { x: X + (c + 1) * colW - 12 - sans.widthOfTextAtSize(mark, 11), y: y - (lines.length - 1) * 14, size: 11, font: sans, color: page ? NAVY : GREY });
       for (const l of lines) { toc.drawText(l, { x: x + 24, y, size: 11, font: sans, color: page ? INK : GREY }); y -= 14; }
       if (page) links.push({ rect: [x, y + 8, X + (c + 1) * colW - 8, top], page });
