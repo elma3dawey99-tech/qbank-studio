@@ -127,6 +127,46 @@ function setup() {
 /** Run from the editor when the codes are forgotten: signs everyone out and prints a new first-use link. No file is touched. */
 function resetCodes() { props_().deleteProperty('CODES'); props_().deleteProperty('SETUP_KEY'); return setup(); }
 
+/** Health check, run from the editor: a small Word file goes through every step on the real Drive (year 2039-2040), then everything it made is trashed. */
+function selfTest() {
+  var log = [], me = { admin: true, name: 'selfTest' }, staff = { admin: false, name: 'selfTest' }, at = { code: 'ECC211', year: '2039-2040' };
+  var step = function (name, fn) { var t = Date.now(), r = fn(); log.push(name + ': ' + (r === false ? 'FAILED' : 'ok') + ' ' + (Date.now() - t) + 'ms'); return r; };
+  var part = function (name, xml) { return Utilities.newBlob('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + xml, 'application/xml', name); };
+  var docx = Utilities.zip([
+    part('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    part('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    part('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Self test - \u0627\u062e\u062a\u0628\u0627\u0631</w:t></w:r></w:p></w:body></w:document>')
+  ]).getBytes();
+  var send = function (s, item, slot) {
+    var up = API.start({ code: at.code, year: at.year, item: item, slot: slot, name: 'self test.docx', size: docx.length }, s), half = 0;
+    return merge_(API.chunk({ uploadId: up.uploadId, offset: half, data: Utilities.base64Encode(docx) }, s), up);
+  };
+  try {
+    var a = step('upload', function () { var r = send(me, 'midterm', 'exam'); return r.done && r.file.id ? r : false; });
+    var pdf = step('convert to PDF', function () { return API.convert({ id: a.file.id }, me); });
+    step('read PDF', function () { var r = API.read({ id: pdf.id, offset: 0, length: 5 }, staff); return Utilities.newBlob(Utilities.base64Decode(r.data)).getDataAsString() === '%PDF-'; });
+    Utilities.sleep(3000);
+    step('list', function () { var l = API.list(at, staff); return l.length === 1 && l[0].item === 'midterm' && l[0].by === 'selfTest' && !!l[0].pdf; });
+    step('counts', function () { return !!counts_().ECC211['2039-2040'].midterm; });
+    step('order', function () { return API.order(merge_(at, { item: 'midterm', slot: 'exam', ids: [a.file.id] }), me); });
+    step('copy to another year', function () { return API.copyItem({ code: at.code, from: at.year, to: '2038-2039', item: 'midterm' }, me).length === 1; });
+    var f = step('staff upload to control', function () { var r = send(staff, 'final', 'exam'); return r.done && r.file.locked && !r.file.id ? r : false; });
+    step('staff convert, no id back', function () { return !API.convert({ uploadId: f.uploadId }, staff).id; });
+    step('staff cannot open control', function () { var id = JSON.parse(CacheService.getScriptCache().get('up_' + f.uploadId)).done.id; try { API.read({ id: id }, staff); return false; } catch (e) { return e.code === 'denied'; } });
+    step('remove', function () { return API.remove({ id: a.file.id }, me); });
+  } catch (e) { log.push('STOPPED: ' + e.message + ' ' + e.stack); }
+  var p = props_();
+  ['2038-2039', '2039-2040'].forEach(function (y) {
+    query_(tagQuery_({ c: at.code, y: y }), 'id').forEach(function (x) { trash_([x.id]); });
+    var id = p.getProperty('D_ECC211_' + y);
+    if (id) trash_([id]);
+    p.deleteProperty('D_ECC211_' + y); p.deleteProperty('I_ECC211_' + y);
+  });
+  changed_();
+  console.log(log.join('\n'));
+  return log;
+}
+
 /* ===================== Access ===================== */
 var PUBLIC = {
   status: function () { return { ready: !!props_().getProperty('CODES') }; },
