@@ -191,6 +191,7 @@ button.fname{background:none;border:0;padding:0;cursor:pointer}button.fname:hove
 .sec .miss{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
 .sec .miss a{border:1px solid var(--line-2);border-radius:9px;padding:4px 10px;font-size:13.5px;display:flex;gap:7px;align-items:center}
 .sec .miss a:hover{border-color:var(--sec);background:var(--sec-soft)}
+.sec .miss i{font:600 12px var(--mono);color:var(--sec)}
 .sec .miss small{color:var(--warn)}
 .sec .all{color:var(--ok);margin-top:6px;font-size:14px}
 

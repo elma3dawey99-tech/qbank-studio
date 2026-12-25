@@ -7,10 +7,10 @@ export const SECTIONS = {
   control: { ar: 'الكنترول', en: 'Control office' }
 };
 
-const main = (label = 'الملفات') => ({ key: 'main', label });
-const samples = { key: 'samples', label: 'نماذج مقيّمة للطلبة', hint: 'ورق حقيقي لطلبة بعد التصحيح. ينفع كمان تصوّره بالموبايل، والصور اللي تختارها مع بعض بتبقى ملف PDF واحد.', photos: true };
-const exam = { key: 'exam', label: 'الامتحان' };
-const answer = { key: 'answer', label: 'نموذج الإجابة' };
+const main = (label = 'الملفات') => ({ key: 'main', label, en: 'Files' });
+const samples = { key: 'samples', label: 'نماذج مقيّمة للطلبة', en: 'Evaluated Samples', hint: 'ورق حقيقي لطلبة بعد التصحيح. ينفع كمان تصوّره بالموبايل، والصور اللي تختارها مع بعض بتبقى ملف PDF واحد.', photos: true };
+const exam = { key: 'exam', label: 'الامتحان', en: 'Exam' };
+const answer = { key: 'answer', label: 'نموذج الإجابة', en: 'Model Answer' };
 
 export const ITEMS = [
   { no: 1, key: 'spec', section: 'quality', title: 'Approved Course Specification & Course Matrices', ar: 'توصيف المقرر المعتمد والمصفوفات', slots: [main()] },

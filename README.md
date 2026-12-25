@@ -40,8 +40,8 @@ Backend: separate Apps Script project "ECC Lectures - محاضرات الموا�
 
 ## ملفات المقررات (`course-files/`)
 
-Digital course files: https://ecc-qbank.pages.dev/course-files/ — two terms → courses → academic years → 17 items in three parts (teaching / quality / control office). A chosen file uploads straight away; a whole course file exports as one PDF (cover, contents with page numbers, the department's divider before each item).
-- Items, slots and sections: `course-files/items.js` (must match `ITEMS` in `course-files/backend/Code.gs`); courses: `assets/js/catalog.js` (must match `CATALOG`).
+Digital course files: https://course-file-ecc.pages.dev/ (its own Cloudflare Pages project on this repo, output directory `course-files`; the old address `ecc-qbank.pages.dev/course-files/` redirects there) — two terms → courses → academic years → 17 items in three parts (teaching / quality / control office). A chosen file uploads straight away; a whole course file exports as one PDF (cover, contents with page numbers, the department's divider before each item).
+- Items, slots and sections: `course-files/items.js` (must match `ITEMS` in `course-files/backend/Code.gs`); courses: `course-files/catalog.js` (a copy of `assets/js/catalog.js`; must match `CATALOG`).
 - Backend: separate Apps Script project "ECC Course Files" (`backend/Code.gs` + `appsscript.json`), web app (execute as owner, access: anyone); its exec URL is `API_URL` in `course-files/config.js`.
 - Files: the owner's Google Drive folder "Course Files - ECC". Private Drive tags (appProperties) on each file are the only index.
 - Access: open link, no accounts or codes (the owner's decision, Dec 2026), control-office items included.

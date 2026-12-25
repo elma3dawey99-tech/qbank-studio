@@ -1,4 +1,4 @@
-import { CATALOG } from '../assets/js/catalog.js';
+import { CATALOG } from './catalog.js';
 import { ITEMS, SECTIONS, itemByKey, itemState } from './items.js';
 import { API_URL } from './config.js';
 import { buildCourseFile, photosToPdf } from './export.js';
@@ -130,7 +130,7 @@ const bar = p => `<div class="bar ${p.total && p.done === p.total ? 'full' : ''}
 const mark = s => `<span class="mark ${s}" role="img" aria-label="${STATE[s]}" title="${STATE[s]}">${s === 'done' ? ico('check') : ''}</span>`;
 const link = (code, year, item) => '#/' + [code, year, item].filter(Boolean).join('/');
 const slotFiles = (code, year, item, slot) => (files[keyOf(code, year)] || []).filter(f => f.item === item && f.slot === slot).sort(byOrder);
-const missing = (code, year, item) => item.slots.filter(s => !countsOf(code, year, item.key)[s.key]).map(s => s.label);
+const missing = (code, year, item) => item.slots.filter(s => !countsOf(code, year, item.key)[s.key]).map(s => s.en);
 
 /* ---------------- routes ---------------- */
 addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
@@ -254,7 +254,7 @@ function renderYear() {
   app.innerHTML = crumbs(`<a class="ltr" href="${link(c.code)}">${c.code}</a>`, item ? `<a class="ltr" href="${link(c.code, year)}">${fmtYear(year)}</a>` : `<span class="ltr">${fmtYear(year)}</span>`) + `
     <div class="title-line"><span class="code ltr">${c.code}</span><h2 class="ltr">${esc(c.name)}</h2>
       <div class="side">${ys.length > 1 ? `<select class="pick" data-act="goyear" aria-label="السنة الدراسية">${ys.map(y => `<option value="${y}" ${y === year ? 'selected' : ''}>${fmtYear(y)}</option>`).join('')}</select>` : ''}
-        <button class="btn accent" data-act="export">${ico('pdf')}تصدير Course File</button></div></div>
+        <button class="btn accent" data-act="export"><span class="ltr">Export Course File</span>${ico('pdf')}</button></div></div>
     ${loadErr[key] ? `<div class="banner">${esc(loadErr[key])} <button class="btn sm" data-act="reload">جرّب تاني</button></div>` : ''}
     <div class="binder ${item ? 'has-item' : ''}">
       <nav class="rail" aria-label="بنود ملف المقرر">${ORDER.map(s => {
@@ -269,11 +269,11 @@ function renderYear() {
 
 function overviewPane(c, year, p) {
   return `<div class="sum"><div class="big ltr">${p.done}<small> / ${p.total}</small></div>
-      <div class="x"><p>${p.done === p.total ? 'ملف المقرر كامل وجاهز للتصدير.' : p.done ? 'بند كامل. اختار بند وارفع ملفاته على طول.' : 'اختار بند وارفع ملفاته على طول.'}</p>${bar(p)}</div></div>
+      <div class="x"><p>${p.done === p.total ? 'ملف المقرر كامل وجاهز للـ Export.' : p.done ? 'بند كامل. اختار بند وارفع ملفاته على طول.' : 'اختار بند وارفع ملفاته على طول.'}</p>${bar(p)}</div></div>
     <div class="secs">${ORDER.map(s => {
       const its = ITEMS.filter(i => i.section === s), left = its.filter(i => ['none', 'part'].includes(stateOf(c.code, year, i)));
       return `<div class="sec s-${s}"><h4>${SECTIONS[s].ar}${left.length ? `<span>ناقص ${left.length}</span>` : ''}</h4>${left.length ? `<div class="miss">${left.map(i =>
-        `<a href="${link(c.code, year, i.key)}">${i.ar}${stateOf(c.code, year, i) === 'part' ? `<small>ناقص: ${missing(c.code, year, i).join('، ')}</small>` : ''}</a>`).join('')}</div>` : '<p class="all">كل البنود كاملة</p>'}</div>`;
+        `<a class="ltr" href="${link(c.code, year, i.key)}"><i>${i.no}</i>${esc(i.title)}${stateOf(c.code, year, i) === 'part' ? `<small>Missing: ${missing(c.code, year, i).join(', ')}</small>` : ''}</a>`).join('')}</div>` : '<p class="all">كل البنود كاملة</p>'}</div>`;
     }).join('')}</div>`;
 }
 
@@ -425,7 +425,7 @@ async function runJob(j) {
     } else {
       j.state = 'ok';
       const ends = await new Blob([j.file.slice(0, 4096), j.file.slice(-8192)]).text();
-      if (/\/Encrypt\s/.test(ends)) { j.state = 'warn'; j.note = 'اتحفظ، بس الـ PDF عليه حماية ومش هيدخل في التصدير. اطبعه PDF من جديد وارفعه'; }
+      if (/\/Encrypt\s/.test(ends)) { j.state = 'warn'; j.note = 'اتحفظ، بس الـ PDF عليه حماية ومش هيدخل في الـ Export. اطبعه PDF من جديد وارفعه'; }
     }
     j.file = j.photos = null;
   } catch (e) { j.state = 'err'; j.note = msgOf(e); }
@@ -537,13 +537,13 @@ function askExport() {
   if (!files[key]) return toast('استنى لما الملفات تظهر', true);
   const busy = jobs.some(j => j.code === c.code && j.year === year && ['wait', 'up', 'pdf'].includes(j.state));
   const miss = ITEMS.filter(i => ['none', 'part'].includes(stateOf(c.code, year, i)));
-  openDlg(`<h3>تصدير Course File في PDF واحد</h3><p class="sub">غلاف وفهرس بأرقام الصفحات، وقبل كل بند فاصل زي قالب القسم.</p>
+  openDlg(`<h3>Export Course File</h3><p class="sub">ملف PDF واحد: غلاف وفهرس بأرقام الصفحات، وقبل كل بند فاصل زي قالب القسم.</p>
     <label class="opt"><input type="radio" name="ex" value="digital" checked><span><b>نسخة رقمية</b><small>للعرض والإرسال، من غير صفحات فاضية.</small></span></label>
     <label class="opt"><input type="radio" name="ex" value="print"><span><b>نسخة للطباعة وش وضهر</b><small>كل فاصل لوحده على ورقة، وكل ملف بيبدأ على ورقة جديدة.</small></span></label>
     <label class="field"><span>المحاضرات</span><select id="eper"><option value="1">شريحة في كل صفحة</option><option value="2">شريحتين في الصفحة</option><option value="4">4 شرايح في الصفحة</option><option value="6">6 شرايح في الصفحة</option></select></label>
     ${miss.length ? `<p class="sub" style="margin-top:14px">فيه ${miss.length} بند ناقص. فواصلهم هتظهر من غير الملفات الناقصة.</p>` : ''}
-    ${busy ? '<p class="sub" style="margin-top:8px;color:var(--warn)">فيه ملفات لسه بتترفع. استنى تخلص عشان تدخل في التصدير.</p>' : ''}
-    <div class="go"><button class="btn accent" id="ego">${ico('pdf')}تصدير</button><button class="btn" data-act="close">إلغاء</button></div>`);
+    ${busy ? '<p class="sub" style="margin-top:8px;color:var(--warn)">فيه ملفات لسه بتترفع. استنى تخلص عشان تدخل في الـ Export.</p>' : ''}
+    <div class="go"><button class="btn accent" id="ego">${ico('pdf')}Export</button><button class="btn" data-act="close">إلغاء</button></div>`);
   $('#ego').onclick = () => runExport(c, year, $('input[name=ex]:checked').value === 'print', Number($('#eper').value));
 }
 
@@ -592,7 +592,7 @@ async function runExport(c, year, print, perSheet) {
   } catch (e) {
     if (stop || (e && e.stop)) return;
     console.error(e);
-    body(`<h3>التصدير ماكملش</h3><p class="sub">${esc(e && e.error ? msgOf(e) : 'الملفات ممكن تكون كبيرة على ذاكرة الجهاز. جرّب من كمبيوتر، أو قلّل حجم ملفات المحاضرات.')}</p><div class="go"><button class="btn primary" data-act="close">تمام</button></div>`);
+    body(`<h3>الـ Export ماكملش</h3><p class="sub">${esc(e && e.error ? msgOf(e) : 'الملفات ممكن تكون كبيرة على ذاكرة الجهاز. جرّب من كمبيوتر، أو قلّل حجم ملفات المحاضرات.')}</p><div class="go"><button class="btn primary" data-act="close">تمام</button></div>`);
   }
 }
 
