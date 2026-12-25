@@ -72,8 +72,21 @@ async function sure(action, args, timeout) {
   }
 }
 
+/** For calls that only read: now and then Apps Script never answers one, so a silent call is asked again alongside and the first answer wins. */
+function quick(action, args, wait = 9000) {
+  return new Promise((ok, no) => {
+    let open = 0, n = 0, timer = 0;
+    const go = () => {
+      n++; open++;
+      sure(action, args, 180000).then(v => { clearTimeout(timer); ok(v); }, e => { if (!--open) { clearTimeout(timer); no(e); } });
+      if (n < 4) timer = setTimeout(go, wait);
+    };
+    go();
+  });
+}
+
 async function loadOverview() {
-  try { over = await sure('overview'); overErr = ''; } catch (e) { overErr = msgOf(e); }
+  try { over = await quick('overview'); overErr = ''; } catch (e) { overErr = msgOf(e); }
   render();
 }
 
@@ -82,7 +95,7 @@ const keyOf = (code, year) => code + '|' + year;
 async function loadFiles(code, year) {
   const key = keyOf(code, year);
   try {
-    const list = await sure('list', { code, year }), now = Date.now();
+    const list = await quick('list', { code, year }), now = Date.now();
     delete loadErr[key];
     for (const [id, t] of gone) if (now - t > 90000) gone.delete(id);
     for (const [id, f] of fresh) if (now - f.t > 90000) fresh.delete(id);
@@ -428,7 +441,7 @@ async function fetchBytes(id, size, onPct) {
   let got = 0;
   const worker = async () => {
     while (offs.length) {
-      const o = offs.shift(), r = await sure('read', { id, offset: o, length: DOWN_CHUNK }, 300000), bin = atob(r.data);
+      const o = offs.shift(), r = await quick('read', { id, offset: o, length: DOWN_CHUNK }, size - o > 1e6 ? 25000 : 9000), bin = atob(r.data);
       if (bin.length !== Math.min(DOWN_CHUNK, size - o)) throw { error: 'net', message: 'الملف ماتحمّلش كامل — جرّب تاني' };
       for (let i = 0; i < bin.length; i++) out[o + i] = bin.charCodeAt(i);
       got += bin.length; if (onPct) onPct(Math.round(got / size * 100));
